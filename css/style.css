@@ -46,6 +46,10 @@ input, textarea { user-select: text; -webkit-user-select: text; -webkit-touch-ca
   transition: transform 2s ease;
 }
 
+/* 画面の上下反転（タブレットを逆さにしたとき。JSで html.flip を付ける）
+   body ごと回すので、固定表示の小窓・設定・トーストも一緒に回り、タップ位置も合う */
+html.flip body { transform: rotate(180deg); }
+
 /* 夜間減光（Fully非対応端末でもCSSで暗く） */
 body.dim .shift { filter: brightness(0.45); }
 

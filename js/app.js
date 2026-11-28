@@ -1046,6 +1046,7 @@
     $('bright').value = dayBrightness();
     $('bright-val').textContent = dayBrightness();
     $('idle-off').value = String(idleOffMin());
+    $('flip-mode').value = flipMode();
     $('dinner-url').value = dinnerUrl();
     $('dinner-msg').textContent = '';
     renderEnrollList();
@@ -1107,6 +1108,60 @@
     else document.body.classList.toggle('dim'); // ブラウザでの確認用
   });
 
+  // ---------- 画面の上下（傾きに合わせて180°回す） ----------
+  // Fully で画面の向きを固定していると、タブレットを逆さにしても表示は回らない。
+  // 加速度センサーで重力の向きを見て、画面の「上」が下を向いていたら表示全体を180°回す。
+  // OS が自分で回したとき（自動回転）は screen.orientation.angle が変わるので、二重には回らない。
+  const flipMode = () => { try { return localStorage.getItem('dd:flip') || 'auto'; } catch { return 'auto'; } };
+  let flipped = false;
+  let flipWant = null;   // 反転候補（しばらく同じ向きが続いたら切り替える）
+  let flipWantAt = 0;
+  let flipSensorOn = false;
+  function setFlipped(v, log = true) {
+    if (v === flipped) return;
+    flipped = v;
+    document.documentElement.classList.toggle('flip', v);
+    try { localStorage.setItem('dd:flipped', v ? '1' : '0'); } catch {}
+    if (log) diag(v ? '画面を上下反転' : '画面の上下を戻す');
+  }
+  function screenAngle() {
+    const a = screen.orientation?.angle ?? window.orientation ?? 0;
+    return ((a % 360) + 360) % 360;
+  }
+  function onFlipSensor(e) {
+    const g = e.accelerationIncludingGravity;
+    if (!g || g.x == null || g.y == null) return;
+    // いまの画面の「上」方向の重力成分（正 = 正しい向き、負 = 逆さ）
+    const a = screenAngle();
+    const up = a === 90 ? g.x : a === 180 ? -g.y : a === 270 ? -g.x : g.y;
+    // 寝かせている・斜めのときは決めない（今のまま）
+    if (Math.abs(up) < 5) { flipWant = null; return; }
+    // CSS で回しても重力の読みと OS の画面の向きは変わらないので、そのまま up < 0 で決める
+    const want = up < 0;
+    if (want === flipped) { flipWant = null; return; }
+    // 1.5秒同じ向きが続いたら切り替える（付け外しの途中でバタバタしない）
+    if (flipWant !== want) { flipWant = want; flipWantAt = Date.now(); return; }
+    if (Date.now() - flipWantAt > 1500) { flipWant = null; setFlipped(want); }
+  }
+  // センサーは画面が点いて見えている間だけ聞く（電池のため）
+  function syncFlip(on) {
+    const mode = flipMode();
+    if (mode === 'on') setFlipped(true);
+    if (mode === 'off') setFlipped(false);
+    const need = mode === 'auto' && on && document.visibilityState === 'visible' && 'DeviceMotionEvent' in window;
+    if (need === flipSensorOn) return;
+    flipSensorOn = need;
+    flipWant = null;
+    if (need) window.addEventListener('devicemotion', onFlipSensor);
+    else window.removeEventListener('devicemotion', onFlipSensor);
+  }
+  $('flip-mode').addEventListener('change', (e) => {
+    try { localStorage.setItem('dd:flip', e.target.value); } catch {}
+    syncFlip(screenIsOn());
+  });
+  // 読み直したとき（毎日のリロード・新しい版）に一瞬逆さに見えないよう、前の向きで始める
+  try { if (flipMode() === 'on' || (flipMode() === 'auto' && localStorage.getItem('dd:flipped') === '1')) setFlipped(true, false); } catch {}
+
   // ---------- 焼き付き防止 ----------
   function burnInShift() {
     const p = CONFIG.burnInShiftPx;
@@ -1125,6 +1180,7 @@
     lastTickAt = Date.now();
     const on = screenIsOn();
     trackPower(on);
+    syncFlip(on);
     if (gap > 3000 && document.visibilityState === 'visible' && on) {
       const scanning = window.FaceID?.isScanning?.() ? '・顔スキャン中' : '';
       const sinceWake = lastWake ? Math.round((Date.now() - lastWake) / 1000) : -1;
