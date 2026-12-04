@@ -169,8 +169,10 @@ function apply_(date, status, confirm, src) {
 function doGet(e) {
   if (e && e.parameter && e.parameter.api === 'gate') {
     // iPhone のショートカットが読む。"show" ならやることリストを開く、"ok" なら何もしない
+    // 確かめる用：&at=2026-12-04T16:10 で時刻を指定（読むだけ。共有の状態は今日の分を見る）
+    const ms = e.parameter.at ? Date.parse(e.parameter.at + '+09:00') : Date.now();
     let r = 'ok';
-    try { r = gate_(String(e.parameter.kid || ''), Date.now()); } catch (err) { console.warn(err); }
+    try { r = gate_(String(e.parameter.kid || ''), ms); } catch (err) { console.warn(err); r = e.parameter.at ? 'error: ' + err : 'ok'; }
     return ContentService.createTextOutput(r);
   }
   if (e && e.parameter && e.parameter.api === 'checks') {
