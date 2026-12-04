@@ -1,0 +1,4 @@
+deploy.sh
+.deploy-id
+.clasp.json
+.claspignore

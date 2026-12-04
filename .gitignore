@@ -1,3 +1,5 @@
 CLAUDE.md
 .claude/
 .DS_Store
+gas/.clasp.json
+gas/.deploy-id
