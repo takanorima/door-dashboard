@@ -19,12 +19,14 @@
   button { flex: 1; font-size: 15px; padding: 12px 2px; border-radius: 10px;
            border: 2px solid #333; background: #111; color: #bbb; }
   button.on { border-color: #fcd34d; background: #fcd34d; color: #000; font-weight: bold; }
+  button.def { border-color: #fcd34d; color: #fcd34d; } /* まだ自分で選んでいない日の いまの扱い */
   button:disabled { opacity: .5; }
+  .tag.todo { color: #000; background: #fcd34d; border-radius: 99px; padding: 0 6px; }
 </style>
 </head>
 <body>
   <h1>🍵 さわの夕ごはん</h1>
-  <div class="rule">2日前の16時がしめきり。なにもしなければ「みんなで食べる」。<br>「まだわからない」はしめきりまで。しめきりで「みんなで食べる」になる。<br>しめきりのあとでも変えられるけど、⚠️つきで通知されて回数が残る。</div>
+  <div class="rule">黄色い「未入力」の日は、どれかを押して決める（みんなで食べる なら、それを押す）。<br>2日前の16時がしめきり。なにもしなければ「みんなで食べる」。<br>「まだわからない」はしめきりまで。しめきりで「みんなで食べる」になる。<br>しめきりのあとでも変えられるけど、⚠️つきで通知されて回数が残る。</div>
   <div id="msg"></div>
   <div id="list">よみこみ中…</div>
   <p id="foot" class="rule"></p>
@@ -39,6 +41,7 @@
   function tagOf(d) {
     if (d.late) return ['late', d.undecided ? 'しめきり後（まだわからない → みんなで食べる）' : 'しめきり後'];
     const left = d.deadline - st.now;
+    if (!d.entered) return ['todo', `未入力・しめきり ${fmt(d.deadline)}`];
     if (left < 24 * 3600e3) return ['soon', `しめきり ${fmt(d.deadline)}`];
     return ['', `しめきり ${fmt(d.deadline)}`];
   }
@@ -58,7 +61,7 @@
         if (d.late && st.statuses[k].beforeDeadlineOnly) continue;
         const b = document.createElement('button');
         b.textContent = `${st.statuses[k].icon} ${st.statuses[k].label}`;
-        if (d.status === k) b.className = 'on';
+        if (d.status === k) b.className = d.entered || d.late ? 'on' : 'def';
         b.disabled = busy;
         b.onclick = () => pick(d, k);
         btns.append(b);
@@ -67,10 +70,11 @@
       list.append(box);
     }
     $('foot').textContent = `今月のしめきり後の変更：${st.lateCount}回`;
+    if (st.sawaTopic) $('foot').append(document.createElement('br'), `🔔 しめきりの通知を受け取る：ntfy アプリで「${st.sawaTopic}」を購読`);
   }
 
   function pick(d, k) {
-    if (busy || d.status === k) return;
+    if (busy || (d.status === k && (d.entered || d.late))) return;
     busy = true;
     render();
     msg('⏳ 送信中…');

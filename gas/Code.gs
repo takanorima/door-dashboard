@@ -6,6 +6,8 @@
  *   - ❓まだわからない はしめきりまでだけ選べる。しめきりで「みんなで食べる」として確定する
  *   - しめきりは2日前の16:00。過ぎてからの変更も受け付けるが、通知に ⚠️ を付けて数える
  *   - 当日の朝、玄関のタブレットで押してダメ押し確認。10時までに無ければ親に通知
+ *   - 12時：あさっての分をさわが自分で選んでいなければ、さわのスマホに催促（SAWA_TOPIC。無ければ自動で作り、スマホ画面に出す）
+ *   - 16時：みんなで食べる以外・未入力のまま締切 のときだけ親に通知（来なければ、さわが みんなで食べる を選んだ日）
  *
  * データはシート「log」に追記だけする（その日の最後の行が今の状態）
  * 通知先の ntfy トピックはスクリプト プロパティ NTFY_TOPIC に入れる（リポジトリには書かない）
@@ -16,6 +18,7 @@ const DAYS_AHEAD = 14;     // スマホに出す日数
 const LEAD_DAYS = 2;       // しめきり：2日前の
 const DEADLINE_HOUR = 16;  //           16:00
 const CONFIRM_BY_HOUR = 10; // 当日朝の確認がこの時刻までに無ければ親に通知
+const REMIND_HOUR = 12;     // あさっての分が未入力なら、さわに催促する時刻
 const DEFAULT_STATUS = 'together';
 const STATUS = {
   together: { icon: '🍚', label: 'みんなで食べる' },
@@ -49,7 +52,7 @@ function summarize(log, ms) {
   const confirmed = {};
   for (const e of log) {
     if (e.kind === 'confirm') confirmed[e.date] = e.at;
-    else cur[e.date] = e.status;
+    else cur[e.date] = e.status; // set 行がある＝さわが自分で選んだ（みんなで食べる を選んだ場合も）
   }
   const today = ymdJst(ms);
   const days = [];
@@ -62,6 +65,7 @@ function summarize(log, ms) {
       label: dayLabel(date),
       status: effective(raw, late),
       undecided: raw !== effective(raw, late), // 「まだわからない」のまましめきりを過ぎた
+      entered: date in cur,
       late,
       deadline: deadlineMs(date),
       confirmedAt: confirmed[date] || null,
@@ -81,8 +85,10 @@ function decide(log, date, status, ms, confirm) {
   if (late && STATUS[status].beforeDeadlineOnly) throw new Error('しめきりを過ぎたので「まだわからない」は選べません');
   const prev = effective([...log].reverse().find((e) => e.date === date && e.kind === 'set')?.status ?? DEFAULT_STATUS, late);
   const s = STATUS[status];
+  const entered = log.some((e) => e.date === date && e.kind === 'set');
   if (prev === status) {
-    if (!confirm) return null;
+    // まだ自分で選んでいない日に いまと同じもの（ふつうは みんなで食べる）を押した＝入力した。通知はしない
+    if (!confirm) return entered ? null : { rows: [{ date, status, at: ms, late: false, kind: 'set' }], text: null, high: false };
     return { rows: [{ date, status, at: ms, late: false, kind: 'confirm' }], text: `✅ さわ 今日の夕ごはん：${s.icon}${s.label}（朝の確認）`, high: false };
   }
   const when = date === ymdJst(ms) ? '今日' : dayLabel(date);
@@ -122,12 +128,13 @@ function readLog_() {
   }));
 }
 
-function notify_(text, high) {
-  const topic = PropertiesService.getScriptProperties().getProperty('NTFY_TOPIC');
+// topic：送り先（省略時は親＝NTFY_TOPIC）。click：通知を押したら開く URL
+function notify_(text, high, topic = PropertiesService.getScriptProperties().getProperty('NTFY_TOPIC'), click = null) {
   if (!topic) return;
   const url = /^https?:\/\//.test(topic) ? topic : 'https://ntfy.sh/' + encodeURIComponent(topic);
   const headers = {};
   if (high) headers.Priority = 'high';
+  if (click) headers.Click = click;
   UrlFetchApp.fetch(url, {
     method: 'post',
     contentType: 'text/plain; charset=utf-8',
@@ -149,7 +156,7 @@ function apply_(date, status, confirm, src) {
         sheet_().appendRow([r.date, r.status, r.at, r.late, r.kind, src, Utilities.formatDate(new Date(ms), TZ, 'yyyy/MM/dd HH:mm')]);
         log.push(r);
       }
-      notify_(d.text, d.high);
+      if (d.text) notify_(d.text, d.high);
     }
     return summarize(log, ms);
   } finally {
@@ -165,6 +172,7 @@ function doGet(e) {
     catch (err) { return json_({ error: String(err.message || err) }); }
   }
   if (e && e.parameter && e.parameter.api === 'list') {
+    ensureTriggers_(); // タブレットが数分おきに読むので、ここで足りない自動実行を足す（setup を手で回さなくて済む）
     return json_(summarize(readLog_(), Date.now()));
   }
   return HtmlService.createHtmlOutputFromFile('page')
@@ -186,17 +194,44 @@ function doPost(e) {
 const json_ = (o) => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 
 // スマホの画面（page.html）から google.script.run で呼ぶ
-function getState() { return summarize(readLog_(), Date.now()); }
-function setDinner(date, status) { return apply_(date, status, false, 'phone'); }
+function getState() { return { ...summarize(readLog_(), Date.now()), sawaTopic: sawaTopic_() }; }
+function setDinner(date, status) { return { ...apply_(date, status, false, 'phone'), sawaTopic: sawaTopic_() }; }
 
 // ---------- 毎日の自動実行 ----------
-// 16時台：2日後の分が「みんなで食べる」以外で確定したときだけ親に知らせる（通知が無ければ みんなで食べる）
+// 16時台：2日後の分が「みんなで食べる」以外か、さわが入力しないまま締切になったときだけ親に知らせる
+// （通知が来なければ、さわが自分で みんなで食べる を選んだ日）
 function onDeadline() {
   const ms = Date.now();
   const day = summarize(readLog_(), ms).days.find((d) => d.date === addDaysStr(ymdJst(ms), LEAD_DAYS));
-  if (!day || (day.status === DEFAULT_STATUS && !day.undecided)) return;
+  const text = deadlineText(day);
+  if (text) notify_(text, !!day && (day.undecided || !day.entered));
+}
+function deadlineText(day) {
+  if (!day) return null;
   const s = STATUS[day.status];
-  notify_(`📋 しめきり：さわ ${day.label}の夕ごはん → ${s.icon}${s.label}${day.undecided ? '（まだわからない のまま → みんなで食べる で確定）' : ''}`, day.undecided);
+  if (!day.entered) return `📋 しめきり：さわ ${day.label}の夕ごはん → 入力なし（${s.icon}${s.label} にした）`;
+  if (day.undecided) return `📋 しめきり：さわ ${day.label}の夕ごはん → まだわからない のまま（${s.icon}${s.label} にした）`;
+  if (day.status === DEFAULT_STATUS) return null;
+  return `📋 しめきり：さわ ${day.label}の夕ごはん → ${s.icon}${s.label}`;
+}
+
+// 12時台：あさっての分をさわが自分で選んでいなければ、さわのスマホに催促（押すと選ぶ画面が開く）
+function onRemind() {
+  const ms = Date.now();
+  const day = summarize(readLog_(), ms).days.find((d) => d.date === addDaysStr(ymdJst(ms), LEAD_DAYS));
+  if (!day || day.entered) return;
+  notify_(`📝 あさって ${day.label}の夕ごはん、まだ選んでないよ。今日16時しめきり（このままだと みんなで食べる）`, true, sawaTopic_(), ScriptApp.getService().getUrl());
+}
+
+// さわのスマホ用の ntfy トピック。無ければ推測されにくい名前を作って保存する（スマホ画面の下に出す）
+function sawaTopic_() {
+  const props = PropertiesService.getScriptProperties();
+  let t = props.getProperty('SAWA_TOPIC');
+  if (!t) {
+    t = 'sawa-' + Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+    props.setProperty('SAWA_TOPIC', t);
+  }
+  return t;
 }
 
 // 10時台：今日の朝の確認が無ければ親に知らせる（状態は変えない）
@@ -209,13 +244,29 @@ function onMorningCheck() {
 }
 
 // 最初に1回だけ手で実行する：シートを作り、毎日の自動実行を登録し直す
+const TRIGGERS = [['onDeadline', DEADLINE_HOUR], ['onMorningCheck', CONFIRM_BY_HOUR], ['onRemind', REMIND_HOUR]];
 function setup() {
   sheet_();
   for (const t of ScriptApp.getProjectTriggers()) ScriptApp.deleteTrigger(t);
-  ScriptApp.newTrigger('onDeadline').timeBased().atHour(DEADLINE_HOUR).nearMinute(5).everyDays(1).inTimezone(TZ).create();
-  ScriptApp.newTrigger('onMorningCheck').timeBased().atHour(CONFIRM_BY_HOUR).nearMinute(5).everyDays(1).inTimezone(TZ).create();
+  ensureTriggers_();
   if (!PropertiesService.getScriptProperties().getProperty('NTFY_TOPIC')) {
     Logger.log('スクリプト プロパティに NTFY_TOPIC を入れてください');
+  }
+}
+
+// 足りない自動実行だけ足す（すでにあるものは触らない）
+function ensureTriggers_() {
+  const have = new Set(ScriptApp.getProjectTriggers().map((t) => t.getHandlerFunction()));
+  if (TRIGGERS.every(([fn]) => have.has(fn))) return;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return;
+  try {
+    const now = new Set(ScriptApp.getProjectTriggers().map((t) => t.getHandlerFunction()));
+    for (const [fn, hour] of TRIGGERS) {
+      if (!now.has(fn)) ScriptApp.newTrigger(fn).timeBased().atHour(hour).nearMinute(5).everyDays(1).inTimezone(TZ).create();
+    }
+  } finally {
+    lock.releaseLock();
   }
 }
 
@@ -291,4 +342,4 @@ function applyChecks_(ops, dates, src) {
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { summarize, decide, deadlineMs, ymdJst, addDaysStr, hourJst, foldChecks };
+if (typeof module !== 'undefined') module.exports = { summarize, decide, deadlineText, deadlineMs, ymdJst, addDaysStr, hourJst, foldChecks };
