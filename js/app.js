@@ -37,6 +37,7 @@
     dinnerRefreshMin: 5,
     dinnerAskStart: 5,        // 当日朝の確認ボタンを出す時間帯
     dinnerAskEnd: 10,
+    dinnerDays: 3,            // さわの列に出す日数（今日・明日・あさって）
   };
 
   // デバッグ用：?now=2026-11-02T07:30 で時刻を固定オフセット
@@ -252,15 +253,11 @@
         chip.append(document.createTextNode(`${o.icon ?? '🚪'} ${o.titles?.[member.id] ?? o.title}`));
         ob.append(chip);
       }
-      if (dn) {
-        const s = dinner.statuses[dn.status];
-        ob.append(el('span', 'outing dinner-chip', `${s.icon} ${s.label}`));
-      }
-      col.append(ob);
+      if (outs.length) col.append(ob);
     }
-    if (dn && !dn.confirmedAt && t.getHours() >= CONFIG.dinnerAskStart && t.getHours() < CONFIG.dinnerAskEnd) {
-      col.append(renderDinnerAsk(dn));
-    }
+    const asking = dn && !dn.confirmedAt && t.getHours() >= CONFIG.dinnerAskStart && t.getHours() < CONFIG.dinnerAskEnd;
+    if (asking) col.append(renderDinnerAsk(dn));
+    if (dn) col.append(renderDinnerDays(t, asking));
 
     const head = el('div', 'col-head');
     head.append(el('span', 'col-icon', member.icon ?? '🙂'), el('span', 'col-name', member.name));
@@ -662,6 +659,22 @@
       console.warn('[dinner]', e);
       return false;
     }
+  }
+
+  // 今日・明日・あさっての予定（あさっては今日の16時がしめきり）。朝の確認を出している間は今日の行を省く
+  function renderDinnerDays(t, skipToday) {
+    const box = el('div', 'dinner-days');
+    const today = ymd(t);
+    const names = { [today]: '今日', [ymd(addDays(t, 1))]: '明日' };
+    for (const d of (dinner.days ?? []).slice(0, CONFIG.dinnerDays)) {
+      if (skipToday && d.date === today) continue;
+      const s = dinner.statuses[d.status];
+      const row = el('div', 'dinner-day' + (d.status === 'unknown' ? ' unknown' : ''));
+      row.append(el('span', 'dinner-day-date', names[d.date] ?? d.label), el('span', 'dinner-day-val', `${s.icon} ${s.label}`));
+      if (!d.late && d.deadline - t.getTime() < 24 * 3600e3) row.append(el('span', 'dinner-day-due', `${new Date(d.deadline).getHours()}時まで`));
+      box.append(row);
+    }
+    return box;
   }
 
   function renderDinnerAsk(dn) {
