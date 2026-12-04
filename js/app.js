@@ -669,8 +669,10 @@
     for (const d of (dinner.days ?? []).slice(0, CONFIG.dinnerDays)) {
       if (skipToday && d.date === today) continue;
       const s = dinner.statuses[d.status];
-      const row = el('div', 'dinner-day' + (d.status === 'unknown' ? ' unknown' : ''));
-      row.append(el('span', 'dinner-day-date', names[d.date] ?? d.label), el('span', 'dinner-day-val', `${s.icon} ${s.label}`));
+      // しめきり前で さわがまだ選んでいない日は「未入力」（みんなで食べる とは出さない。あてにならないので）
+      const todo = d.entered === false && !d.late;
+      const row = el('div', 'dinner-day' + (todo || d.status === 'unknown' ? ' unknown' : ''));
+      row.append(el('span', 'dinner-day-date', names[d.date] ?? d.label), el('span', 'dinner-day-val', todo ? '❔ 未入力' : `${s.icon} ${s.label}`));
       if (!d.late && d.deadline - t.getTime() < 24 * 3600e3) row.append(el('span', 'dinner-day-due', `${new Date(d.deadline).getHours()}時まで`));
       box.append(row);
     }

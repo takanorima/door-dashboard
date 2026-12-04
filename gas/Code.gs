@@ -7,7 +7,7 @@
  *   - しめきりは2日前の16:00。過ぎてからの変更も受け付けるが、通知に ⚠️ を付けて数える
  *   - 当日の朝、玄関のタブレットで押してダメ押し確認。10時までに無ければ親に通知
  *   - 12時：あさっての分をさわが自分で選んでいなければ、さわのスマホに催促（SAWA_TOPIC。無ければ自動で作り、スマホ画面に出す）
- *   - 16時：みんなで食べる以外・未入力のまま締切 のときだけ親に通知（来なければ、さわが みんなで食べる を選んだ日）
+ *   - 16時：親に毎日1回、明日から「予定が入っている最後の日」までの一覧（買い物の計画用）。未入力の日は「未入力」と出す
  *
  * データはシート「log」に追記だけする（その日の最後の行が今の状態）
  * 通知先の ntfy トピックはスクリプト プロパティ NTFY_TOPIC に入れる（リポジトリには書かない）
@@ -198,21 +198,31 @@ function getState() { return { ...summarize(readLog_(), Date.now()), sawaTopic: 
 function setDinner(date, status) { return { ...apply_(date, status, false, 'phone'), sawaTopic: sawaTopic_() }; }
 
 // ---------- 毎日の自動実行 ----------
-// 16時台：2日後の分が「みんなで食べる」以外か、さわが入力しないまま締切になったときだけ親に知らせる
-// （通知が来なければ、さわが自分で みんなで食べる を選んだ日）
+// 16時台：親に毎日1回、明日から先の予定の一覧を送る（買い物の計画用。見に行かなくて済むように）
+// 今日しめきりの日（あさって）が未入力・まだわからない のままなら優先度を上げる
 function onDeadline() {
   const ms = Date.now();
-  const day = summarize(readLog_(), ms).days.find((d) => d.date === addDaysStr(ymdJst(ms), LEAD_DAYS));
-  const text = deadlineText(day);
-  if (text) notify_(text, !!day && (day.undecided || !day.entered));
+  const days = summarize(readLog_(), ms).days;
+  notify_(digestText(days, ms), days.some((d) => d.date === addDaysStr(ymdJst(ms), LEAD_DAYS) && (!d.entered || d.undecided)));
 }
-function deadlineText(day) {
-  if (!day) return null;
-  const s = STATUS[day.status];
-  if (!day.entered) return `📋 しめきり：さわ ${day.label}の夕ごはん → 入力なし（${s.icon}${s.label} にした）`;
-  if (day.undecided) return `📋 しめきり：さわ ${day.label}の夕ごはん → まだわからない のまま（${s.icon}${s.label} にした）`;
-  if (day.status === DEFAULT_STATUS) return null;
-  return `📋 しめきり：さわ ${day.label}の夕ごはん → ${s.icon}${s.label}`;
+
+// 1日分の見せ方。しめきり前で未入力の日は「未入力」（あてにならないので みんなで食べる とは書かない）
+function dayLine(d) {
+  const s = STATUS[d.status];
+  if (!d.entered && !d.late) return `${d.label} ❔未入力`;
+  if (!d.entered) return `${d.label} ${s.icon}${s.label}（入力なし）`;
+  if (d.undecided) return `${d.label} ${s.icon}${s.label}（まだわからない のまま）`;
+  return `${d.label} ${s.icon}${s.label}`;
+}
+
+// 明日から、さわが入力した最後の日まで（少なくとも今日しめきりの日まで）
+function digestText(days, ms) {
+  const today = ymdJst(ms);
+  const due = addDaysStr(today, LEAD_DAYS);
+  const ahead = days.filter((d) => d.date > today);
+  const lastEntered = ahead.reduce((x, d) => (d.entered && d.date > x ? d.date : x), due);
+  const lines = ahead.filter((d) => d.date <= lastEntered).map((d) => dayLine(d) + (d.date === due ? '　← 今日しめきり' : ''));
+  return `📋 さわの夕ごはん\n${lines.join('\n')}`;
 }
 
 // 12時台：あさっての分をさわが自分で選んでいなければ、さわのスマホに催促（押すと選ぶ画面が開く）
@@ -342,4 +352,4 @@ function applyChecks_(ops, dates, src) {
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { summarize, decide, deadlineText, deadlineMs, ymdJst, addDaysStr, hourJst, foldChecks };
+if (typeof module !== 'undefined') module.exports = { summarize, decide, digestText, dayLine, deadlineMs, ymdJst, addDaysStr, hourJst, foldChecks };
