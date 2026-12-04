@@ -450,16 +450,6 @@
       "days": [0, 1, 2, 3, 4, 5, 6],
       "members": ["kid1"],
       "tags": ["準備"]
-    },
-    {
-      "id": "night_dinner_check",
-      "title": "夕ご飯 ○×△ チェック",
-      "category": "night",
-      "start_hour": 19,
-      "end_hour": 2,
-      "days": [0, 1, 2, 3, 4, 5, 6],
-      "members": ["kid1"],
-      "tags": ["準備"]
     }
   ],
   "outings": [

@@ -190,11 +190,11 @@ function getState() { return summarize(readLog_(), Date.now()); }
 function setDinner(date, status) { return apply_(date, status, false, 'phone'); }
 
 // ---------- 毎日の自動実行 ----------
-// 16時台：2日後の分が確定したことを親に知らせる
+// 16時台：2日後の分が「みんなで食べる」以外で確定したときだけ親に知らせる（通知が無ければ みんなで食べる）
 function onDeadline() {
   const ms = Date.now();
   const day = summarize(readLog_(), ms).days.find((d) => d.date === addDaysStr(ymdJst(ms), LEAD_DAYS));
-  if (!day) return;
+  if (!day || (day.status === DEFAULT_STATUS && !day.undecided)) return;
   const s = STATUS[day.status];
   notify_(`📋 しめきり：さわ ${day.label}の夕ごはん → ${s.icon}${s.label}${day.undecided ? '（まだわからない のまま → みんなで食べる で確定）' : ''}`, day.undecided);
 }
