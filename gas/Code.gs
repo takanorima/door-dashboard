@@ -167,6 +167,12 @@ function apply_(date, status, confirm, src) {
 // ---------- 入口 ----------
 // スマホ：URL をそのまま開くと選ぶ画面。?api=list は玄関のタブレットが読む JSON
 function doGet(e) {
+  if (e && e.parameter && e.parameter.api === 'gate') {
+    // iPhone のショートカットが読む。"show" ならやることリストを開く、"ok" なら何もしない
+    let r = 'ok';
+    try { r = gate_(String(e.parameter.kid || ''), Date.now()); } catch (err) { console.warn(err); }
+    return ContentService.createTextOutput(r);
+  }
   if (e && e.parameter && e.parameter.api === 'checks') {
     try { return json_({ checks: readChecks_(parseDates_(e.parameter.dates)) }); }
     catch (err) { return json_({ error: String(err.message || err) }); }
@@ -352,4 +358,55 @@ function applyChecks_(ops, dates, src) {
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { summarize, decide, digestText, dayLine, deadlineMs, ymdJst, addDaysStr, hourJst, foldChecks };
+// ---------- ゲート（かの・かんの iPhone：帰ってからアプリを開くと、先にやることリストを出す） ----------
+// 「かえったら」の時間（積み残しの carry_until まで）に、その子の未チェックが残っていれば "show"。
+// 「あとでやる」（checks のキー <kid>:__snooze）を押してから GATE_SNOOZE_MIN 分は "ok"
+const TASKS_URL = 'https://takanorima.github.io/door-dashboard/data/tasks.json';
+const GATE_CATEGORY = 'evening';
+const GATE_SNOOZE_MIN = 30;
+
+function tasks_() {
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('tasks');
+  if (hit) return JSON.parse(hit);
+  const body = UrlFetchApp.fetch(TASKS_URL + '?t=' + Date.now()).getContentText();
+  cache.put('tasks', body, 600);
+  return JSON.parse(body);
+}
+
+// その子が いま 済ませるべき「かえったら」の項目 id（日本時間 ms 時点）。tasks.json と app.js の判定に合わせる
+function gateTaskIds(data, kid, ms) {
+  const all = (data.members || []).map((m) => m.id);
+  const mine = (r) => (!r.members || r.members.includes('all') ? all : r.members).includes(kid);
+  const h = hourJst(ms);
+  const dow = new Date(ms + 9 * 3600e3).getUTCDay();
+  const today = ymdJst(ms);
+  const until = data.categories?.[GATE_CATEGORY]?.carry_until;
+  const ids = [];
+  for (const r of data.routines || []) {
+    if (r.category !== GATE_CATEGORY || !mine(r) || r.start_hour >= r.end_hour) continue;
+    if (!(r.days || [0, 1, 2, 3, 4, 5, 6]).includes(dow)) continue;
+    if (h >= r.start_hour && (h < r.end_hour || (until != null && h < until))) ids.push(r.id);
+  }
+  for (const t of data.todos || []) {
+    if (t.date !== today || !mine(t)) continue;
+    if (h >= (t.start_hour ?? 5) && h < (t.end_hour ?? 23) && h >= 15) ids.push(t.id); // 帰宅後の単発だけ
+  }
+  return ids;
+}
+
+// checksToday：{ 'kid2:home_shoes': at, … }（外したら負）
+function gateDecide(data, kid, ms, checksToday) {
+  if (!(data.members || []).some((m) => m.id === kid)) return 'ok';
+  const snooze = checksToday[kid + ':__snooze'] || 0;
+  if (snooze > 0 && ms - snooze < GATE_SNOOZE_MIN * 60e3) return 'ok';
+  const left = gateTaskIds(data, kid, ms).filter((id) => !((checksToday[kid + ':' + id] || 0) > 0));
+  return left.length ? 'show' : 'ok';
+}
+
+function gate_(kid, ms) {
+  const today = ymdJst(ms);
+  return gateDecide(tasks_(), kid, ms, readChecks_([today])[today] || {});
+}
+
+if (typeof module !== 'undefined') module.exports = { gateTaskIds, gateDecide, summarize, decide, digestText, dayLine, deadlineMs, ymdJst, addDaysStr, hourJst, foldChecks };

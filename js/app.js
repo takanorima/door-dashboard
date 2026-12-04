@@ -373,6 +373,8 @@
     cols.classList.toggle('focusing', !!focusMember);
     cols.replaceChildren(...members.map((m) => renderColumn(m, t)));
     if (KID_VIEW) {
+      const snooze = members.length === 1 && syncUrl() ? renderSnooze(members[0].id, t) : null;
+      if (snooze) cols.append(snooze);
       cols.append(el('p', 'phone-note', !syncUrl() ? '✋ チェックは玄関のタブレットでしてね'
         : syncing() ? '🔄 玄関のタブレットと同じチェック' : '⚠️ いまつながっていない（チェックはあとで送る）'));
     }
@@ -782,6 +784,50 @@
   }
 
   const sameMap = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
+
+  // ---------- あとでやる（スマホ：iPhone のショートカットがやることリストを出すのを、少しのあいだ止める） ----------
+  // GAS の api=gate が checks のキー <kid>:__snooze を見る。止める長さは GAS 側（GATE_SNOOZE_MIN）と合わせる
+  const SNOOZE_MIN = 30;
+  function renderSnooze(kid, t) {
+    const left = activeTasks(t, kid).filter(({ r, occ }) =>
+      r.category === 'evening' && !store.get(occ.occDate)[doneKey(kid, r.id)]);
+    if (!left.length) return null;
+    const box = el('div', 'snooze');
+    const at = store.get(ymd(t))[`${kid}:__snooze`] || 0;
+    if (at > 0 && Date.now() - at < SNOOZE_MIN * 60e3) {
+      const until = new Date(at + SNOOZE_MIN * 60e3);
+      box.append(el('div', 'snooze-msg', `⏰ ${pad(until.getHours())}:${pad(until.getMinutes())} まで あとでやる`));
+      return box;
+    }
+    const b = el('button', 'snooze-btn', `⏰ あとでやる（${SNOOZE_MIN}分）`);
+    b.dataset.snooze = kid;
+    box.append(b, el('div', 'snooze-msg', ''));
+    return box;
+  }
+
+  // 届いたのを確かめてから「OK」を出す（すぐ別のアプリに戻ると送れないことがあるので、キューに任せず直接送る）
+  async function pickSnooze(kid, btn) {
+    const msg = btn.parentElement.querySelector('.snooze-msg');
+    btn.disabled = true;
+    msg.textContent = '⏳ 送信中…';
+    const date = ymd(now());
+    const op = { date, key: `${kid}:__snooze`, done: true, at: Date.now() };
+    try {
+      const res = await fetch(syncUrl(), { method: 'POST', body: JSON.stringify({ api: 'checks', ops: [op], dates: [date], src: syncSrc }) });
+      const json = await res.json();
+      if (!json.checks) throw new Error(json.error || 'invalid');
+      store.set(date, { ...store.get(date), [op.key]: op.at });
+      msg.textContent = `✅ OK。${SNOOZE_MIN}分たったら、またここが出るよ`;
+    } catch (e) {
+      console.warn('[snooze]', e);
+      btn.disabled = false;
+      msg.textContent = '⚠️ 送れなかった。もう一度押してね';
+    }
+  }
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-snooze]');
+    if (b && !b.disabled) pickSnooze(b.dataset.snooze, b);
+  });
 
   // 共有の状態（{日付: {キー: 時刻, 外したら負}}）に合わせる。まだ共有に無いチェックは送る
   function mergeChecks(remoteByDate) {
