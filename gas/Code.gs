@@ -179,6 +179,11 @@ function doGet(e) {
     try { return json_({ checks: readChecks_(parseDates_(e.parameter.dates)) }); }
     catch (err) { return json_({ error: String(err.message || err) }); }
   }
+  if (e && e.parameter && e.parameter.api === 'digest') {
+    // 親の iPhone のショートカット（「さわの夕ごはん」と Siri に言う／ホーム画面のアイコン）が読む文字だけの一覧
+    const ms = Date.now();
+    return ContentService.createTextOutput(digestText(summarize(readLog_(), ms).days, ms, true));
+  }
   if (e && e.parameter && e.parameter.api === 'list') {
     ensureTriggers_(); // タブレットが数分おきに読むので、ここで足りない自動実行を足す（setup を手で回さなくて済む）
     return json_(summarize(readLog_(), Date.now()));
@@ -223,11 +228,11 @@ function dayLine(d) {
   return `${d.label} ${s.icon}${s.label}`;
 }
 
-// 明日から、さわが入力した最後の日まで（少なくとも今日しめきりの日まで）
-function digestText(days, ms) {
+// 明日から（fromToday なら今日から）、さわが入力した最後の日まで（少なくとも今日しめきりの日まで）
+function digestText(days, ms, fromToday = false) {
   const today = ymdJst(ms);
   const due = addDaysStr(today, LEAD_DAYS);
-  const ahead = days.filter((d) => d.date > today);
+  const ahead = days.filter((d) => (fromToday ? d.date >= today : d.date > today));
   const lastEntered = ahead.reduce((x, d) => (d.entered && d.date > x ? d.date : x), due);
   const lines = ahead.filter((d) => d.date <= lastEntered).map((d) => dayLine(d) + (d.date === due ? '　← 今日しめきり' : ''));
   return `📋 さわの夕ごはん\n${lines.join('\n')}`;
