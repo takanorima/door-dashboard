@@ -21,18 +21,21 @@
   button.on { border-color: #fcd34d; background: #fcd34d; color: #000; font-weight: bold; }
   button.def { border-color: #fcd34d; color: #fcd34d; } /* まだ自分で選んでいない日の いまの扱い */
   button:disabled { opacity: .5; }
+  .val { font-size: 18px; margin-top: 4px; }
+  .val.todo { color: #fcd34d; }
   .tag.todo { color: #000; background: #fcd34d; border-radius: 99px; padding: 0 6px; }
 </style>
 </head>
 <body>
-  <h1>🍵 さわの夕ごはん</h1>
-  <div class="rule">黄色い「未入力」の日は、どれかを押して決める（みんなで食べる なら、それを押す）。<br>2日前の16時がしめきり。なにもしなければ「みんなで食べる」。<br>「まだわからない」はしめきりまで。しめきりで「みんなで食べる」になる。<br>しめきりのあとでも変えられるけど、⚠️つきで通知されて回数が残る。</div>
+  <h1 id="title">🍵 さわの夕ごはん</h1>
+  <div class="rule" id="rule">黄色い「未入力」の日は、どれかを押して決める（みんなで食べる なら、それを押す）。<br>2日前の16時がしめきり。なにもしなければ「みんなで食べる」。<br>「まだわからない」はしめきりまで。しめきりで「みんなで食べる」になる。<br>しめきりのあとでも変えられるけど、⚠️つきで通知されて回数が残る。</div>
   <div id="msg"></div>
   <div id="list">よみこみ中…</div>
   <p id="foot" class="rule"></p>
 <script>
   let st = null;
   let busy = false;
+  let VIEW_ONLY = false; // ?view=parent：親が見るだけ（ボタンを出さない）
   const ORDER = ['together', 'alone', 'out', 'unknown'];
   const $ = (id) => document.getElementById(id);
   const msg = (t) => { $('msg').textContent = t; };
@@ -55,6 +58,16 @@
       const [cls, tag] = tagOf(d);
       const dow = d.label.slice(-2, -1);
       box.innerHTML = `<div class="head"><span class="date ${dow === '日' ? 'sun' : dow === '土' ? 'sat' : ''}">${d.label}</span><span class="tag ${cls}">${tag}</span></div>`;
+      if (VIEW_ONLY) {
+        const s = st.statuses[d.status];
+        const todo = !d.entered && !d.late;
+        const v = document.createElement('div');
+        v.className = 'val' + (todo ? ' todo' : '');
+        v.textContent = todo ? '❔ 未入力' : `${s.icon} ${s.label}${!d.entered ? '（入力なし）' : d.undecided ? '（まだわからない のまま）' : ''}`;
+        box.append(v);
+        list.append(box);
+        continue;
+      }
       const btns = document.createElement('div');
       btns.className = 'btns';
       for (const k of ORDER) {
@@ -70,7 +83,7 @@
       list.append(box);
     }
     $('foot').textContent = `今月のしめきり後の変更：${st.lateCount}回`;
-    if (st.sawaTopic) $('foot').append(document.createElement('br'), `🔔 しめきりの通知を受け取る：ntfy アプリで「${st.sawaTopic}」を購読`);
+    if (st.sawaTopic && !VIEW_ONLY) $('foot').append(document.createElement('br'), `🔔 しめきりの通知を受け取る：ntfy アプリで「${st.sawaTopic}」を購読`);
   }
 
   function pick(d, k) {
@@ -84,10 +97,17 @@
       .setDinner(d.date, k);
   }
 
-  google.script.run
-    .withSuccessHandler((s) => { st = s; render(); })
-    .withFailureHandler((e) => msg('⚠️ よみこめなかった：' + e.message))
-    .getState();
+  google.script.url.getLocation((loc) => {
+    VIEW_ONLY = loc.parameter.view === 'parent';
+    if (VIEW_ONLY) {
+      $('title').textContent = '🍵 さわの夕ごはん（見るだけ）';
+      $('rule').textContent = '❔未入力＝さわがまだ選んでいない日（あてにならない）。（入力なし）＝しめきりで みんなで食べる になった日。';
+    }
+    google.script.run
+      .withSuccessHandler((s) => { st = s; render(); })
+      .withFailureHandler((e) => msg('⚠️ よみこめなかった：' + e.message))
+      .getState();
+  });
 </script>
 </body>
 </html>
